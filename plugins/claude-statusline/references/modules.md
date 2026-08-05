@@ -78,6 +78,52 @@ fi
 
 ---
 
+## Project Name
+
+The repository the session belongs to — stable across subdirectories and,
+critically, identical from inside a linked worktree.
+
+**Use `--git-common-dir`, NOT `--show-toplevel`.** Inside a worktree,
+`--show-toplevel` returns the *worktree's own* directory, so a worktree at
+`DoodleRun/.claude/worktrees/rung12-backpin` on branch `claude/rung12-backpin`
+renders `📁 rung12-backpin │ ⎇ claude/rung12-backpin` — the project name
+uselessly echoing the branch. `--git-common-dir` always points at the main
+repo's `.git`, so `dirname` + `basename` yields `DoodleRun` from both a
+worktree and a plain checkout, with no worktree special-case.
+
+`workspace.project_dir` alone is also wrong whenever Claude Code is launched
+from a parent directory (e.g. `~/Documents`) and you work in a repo beneath it —
+every project then renders as `Documents`.
+
+**Parse:**
+```bash
+PROJ_DIR=$(echo "$input" | jq -r '.workspace.project_dir // ""')
+```
+
+**Display** (requires Git Branch module for `$GIT_DIR` and `$CWD`):
+```bash
+PROJ_NAME=""
+if [ -n "$GIT_DIR" ]; then
+    COMMON_DIR=$(git -C "$CWD" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+    # --path-format needs git 2.31+; resolve a relative result on older git
+    [ -z "$COMMON_DIR" ] && COMMON_DIR=$(cd "$CWD" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)
+    [ -n "$COMMON_DIR" ] && PROJ_NAME=$(basename "$(dirname "$COMMON_DIR")")
+    # Bare repos: .git IS the toplevel, so dirname overshoots to the parent
+    [ "$PROJ_NAME" = "$(basename "$COMMON_DIR")" ] && PROJ_NAME=""
+    [ -z "$PROJ_NAME" ] && PROJ_NAME=$(basename "$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null)
+fi
+[ -z "$PROJ_NAME" ] && [ -n "$PROJ_DIR" ] && PROJ_NAME=$(basename "$PROJ_DIR")
+[ -z "$PROJ_NAME" ] && [ -n "$CWD" ] && PROJ_NAME=$(basename "$CWD")
+[ -z "$PROJ_NAME" ] && PROJ_NAME="—"
+PROJ_LABEL="${C}📁 ${PROJ_NAME}${RST}"
+```
+
+Fallback chain: main repo name → launch dir → cwd → `—`.
+
+**Depends on:** Git Branch module (for `$GIT_DIR`, `$CWD`)
+
+---
+
 ## Git Dirty Status
 
 Counts changed and untracked files, shows green check or yellow dot.
@@ -115,18 +161,40 @@ MODEL_SHORT="$MODEL_NAME"
 if echo "$MODEL_ID" | grep -qi "opus";   then MODEL_SHORT="Opus";   fi
 if echo "$MODEL_ID" | grep -qi "sonnet"; then MODEL_SHORT="Sonnet"; fi
 if echo "$MODEL_ID" | grep -qi "haiku";  then MODEL_SHORT="Haiku";  fi
-VER=$(echo "$MODEL_ID" | grep -oE '[0-9]+[-._][0-9]+' | head -1 | tr '-' '.')
+if echo "$MODEL_ID" | grep -qi "fable";  then MODEL_SHORT="Fable";  fi
+# The minor part MUST be optional: model IDs ship as both "4-6" (major-minor)
+# and a bare major like the "5" in claude-opus-5. Requiring major-minor drops
+# the version entirely for the whole Claude 5 family.
+VER=$(echo "$MODEL_ID" | grep -oE '[0-9]+([-._][0-9]+)?' | head -1 | tr '-' '.')
 [ -n "$VER" ] && MODEL_LABEL="${MODEL_SHORT} ${VER}" || MODEL_LABEL="$MODEL_SHORT"
+# Extended-context variants share a percentage scale with the 200K default, so
+# flag them — "ctx:42%" means something very different against 1M.
+echo "$MODEL_ID" | grep -q '1m' && MODEL_LABEL="${MODEL_LABEL} 1M"
 
 MODEL_OUT="${BLD}${MODEL_LABEL}${RST}"
 ```
+
+**Version parsing reference:**
+
+| `model.id` | `VER` | Renders |
+|-----------|-------|---------|
+| `claude-opus-5` | `5` | `Opus 5` |
+| `claude-opus-5[1m]` | `5` | `Opus 5 1M` |
+| `claude-sonnet-5` | `5` | `Sonnet 5` |
+| `claude-opus-4-6` | `4.6` | `Opus 4.6` |
+| `claude-haiku-4-5-20251001` | `4.5` | `Haiku 4.5` |
 
 ---
 
 ## Effort Level
 
-Reads the effort level from `~/.claude/settings.json` (`effortLevel` key: low/medium/high).
+Reads the effort level from `~/.claude/settings.json` (`effortLevel` key).
 This is the authoritative source — do NOT hardcode effort based on model name.
+
+`/effort` sets more than low/medium/high — `xhigh`, `max` and `ultracode` are
+also valid. Any level missing from the `case` falls through to `$W` (white),
+which is indistinguishable from "no effort set" — exactly backwards for the
+most expensive modes. Keep this list in sync with `/effort`.
 
 **Display:**
 ```bash
@@ -134,9 +202,11 @@ EFFORT_LEVEL=$(jq -r '.effortLevel // ""' "${HOME}/.claude/settings.json" 2>/dev
 
 RE_CLR="$W"
 case "$EFFORT_LEVEL" in
-    low)    RE_CLR="$G" ;;
-    medium) RE_CLR="$Y" ;;
-    high)   RE_CLR="$R" ;;
+    low)       RE_CLR="$G" ;;
+    medium)    RE_CLR="$Y" ;;
+    high)      RE_CLR="$R" ;;
+    xhigh|max) RE_CLR="$R" ;;
+    ultracode) RE_CLR="$M" ;;
 esac
 
 EFFORT_LABEL=""
@@ -289,32 +359,53 @@ Shows 5-hour and 7-day rate limit usage with time until reset.
 RL_5H=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // ""')
 RL_5H_RESET=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // ""')
 RL_7D=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // ""')
+RL_7D_RESET=$(echo "$input" | jq -r '.rate_limits.seven_day.resets_at // ""')
 ```
 
 **Display:**
 ```bash
+fmt_reset() {  # epoch -> "3d16h" / "2h15m" / "45m" / "" if already past
+    local secs=$(( ${1:-0} - $(date +%s) ))
+    [ "$secs" -le 0 ] 2>/dev/null && { printf ''; return; }
+    local d=$(( secs / 86400 )) h=$(( (secs % 86400) / 3600 )) m=$(( (secs % 3600) / 60 ))
+    if   [ "$d" -gt 0 ]; then printf '%dd%dh' "$d" "$h"
+    elif [ "$h" -gt 0 ]; then printf '%dh%dm' "$h" "$m"
+    else                      printf '%dm' "$m"; fi
+}
+rl_color() {   # usage pct -> green/yellow/red
+    if   [ "${1:-0}" -ge 80 ] 2>/dev/null; then printf '%b' "$R"
+    elif [ "${1:-0}" -ge 50 ] 2>/dev/null; then printf '%b' "$Y"
+    else                                        printf '%b' "$G"; fi
+}
+
 RL_LABEL=""
 if [ -n "$RL_5H" ]; then
     RL_5H_INT=$(echo "$RL_5H" | cut -d. -f1)
-    if   [ "${RL_5H_INT:-0}" -ge 80 ] 2>/dev/null; then RL_CLR="$R"
-    elif [ "${RL_5H_INT:-0}" -ge 50 ] 2>/dev/null; then RL_CLR="$Y"
-    else                                                  RL_CLR="$G"; fi
-    RL_LABEL="${RL_CLR}5h:${RL_5H_INT}%${RST}"
-    # Add reset countdown
-    if [ -n "$RL_5H_RESET" ] && [ "${RL_5H_INT:-0}" -ge 50 ] 2>/dev/null; then
-        NOW=$(date +%s)
-        RESET_IN=$(( ${RL_5H_RESET:-0} - NOW ))
-        if [ "$RESET_IN" -gt 0 ] 2>/dev/null; then
-            RESET_MINS=$(( RESET_IN / 60 ))
-            RL_LABEL="${RL_LABEL}${DIM}(${RESET_MINS}m)${RST}"
-        fi
-    fi
-    if [ -n "$RL_7D" ]; then
-        RL_7D_INT=$(echo "$RL_7D" | cut -d. -f1)
-        RL_LABEL="${RL_LABEL} ${DIM}7d:${RL_7D_INT}%${RST}"
-    fi
+    RL_LABEL="$(rl_color "$RL_5H_INT")5h:${RL_5H_INT}%${RST}"
+    RESET_5H=$(fmt_reset "$RL_5H_RESET")
+    [ -n "$RESET_5H" ] && RL_LABEL="${RL_LABEL}${DIM}(${RESET_5H})${RST}"
+fi
+if [ -n "$RL_7D" ]; then
+    RL_7D_INT=$(echo "$RL_7D" | cut -d. -f1)
+    RL_7D_LABEL="$(rl_color "$RL_7D_INT")7d:${RL_7D_INT}%${RST}"
+    RESET_7D=$(fmt_reset "$RL_7D_RESET")
+    [ -n "$RESET_7D" ] && RL_7D_LABEL="${RL_7D_LABEL}${DIM}(${RESET_7D})${RST}"
+    [ -n "$RL_LABEL" ] && RL_LABEL="${RL_LABEL} ${RL_7D_LABEL}" || RL_LABEL="$RL_7D_LABEL"
 fi
 ```
+
+Renders as `5h:12%(2h14m) 7d:31%(3d16h)`.
+
+Three deliberate choices:
+
+- **Both windows are color-coded.** Rendering 7d permanently dim buries the
+  number that governs weekly pacing.
+- **The countdown always shows**, not only above 50% used. "Resets in 20m" is
+  most actionable *before* you are near the cap, when you might simply wait.
+- **Days at the weekly scale.** A 7-day window formatted in hours reads
+  `88h53m`; `3d16h` is legible at a glance.
+
+Each window renders independently, so a payload carrying only one still works.
 
 ---
 
