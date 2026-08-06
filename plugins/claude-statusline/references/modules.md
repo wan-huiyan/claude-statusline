@@ -46,6 +46,21 @@ fi
 
 Shows current branch, worktree indicator, or detached HEAD state.
 
+**Never print the worktree name and its branch unconditionally.**
+`claude --worktree foo` creates its branch as `worktree-foo`, so the obvious
+`wt:${WT_NAME} (${BRANCH})` renders:
+
+```
+⎇ wt:remaining-fafsa-correction (worktree-remaining-fafsa-correction)
+```
+
+— the same string twice, 55+ columns for one fact. Claude Code clips the row
+from the *right*, so what falls off is the model and the cost: the two fields
+you cannot re-derive from anything else on screen. Compare the two refs and
+keep the branch only when it says something new. It often does — a worktree
+opened as `foo` is frequently moved onto a real branch later, and *that* rename
+is exactly what you want to see.
+
 **Parse:**
 ```bash
 CWD=$(echo "$input" | jq -r '.workspace.current_dir // ""')
@@ -55,6 +70,21 @@ WT_BRANCH=$(echo "$input" | jq -r '.worktree.branch // ""')
 
 **Display:**
 ```bash
+# Do two refs name the same thing? Normalise separators and case, and strip the
+# "worktree-"/"wt-" prefix Claude Code prepends when it creates the branch.
+shopt -s nocasematch          # fold case without forking `tr`
+same_ref() {
+    [ -z "$1" ] || [ -z "$2" ] && return 1
+    local a="${1//_/-}" b="${2//_/-}"
+    a="${a//\//-}"; b="${b//\//-}"
+    # Strip the prefix via [[ ]] + offset, NOT ${a#worktree-}: parameter
+    # expansion is always case-sensitive and nocasematch does not reach it, so
+    # `${a#worktree-}` leaves "WORKTREE-Fix" untouched and the compare fails.
+    [[ $a == worktree-* ]] && a="${a:9}"; [[ $a == wt-* ]] && a="${a:3}"
+    [[ $b == worktree-* ]] && b="${b:9}"; [[ $b == wt-* ]] && b="${b:3}"
+    [[ $a == "$b" ]]
+}
+
 GIT_DIR=""
 [ -n "$CWD" ] && GIT_DIR=$(git -C "$CWD" rev-parse --git-dir 2>/dev/null)
 
@@ -65,7 +95,8 @@ if [ -n "$GIT_DIR" ]; then
         BRANCH=$(git -C "$CWD" rev-parse --abbrev-ref HEAD 2>/dev/null)
     fi
     if [ -n "$WT_NAME" ]; then
-        WT_LABEL="${M}⎇ wt:${WT_NAME}${RST} ${DIM}(${BRANCH})${RST}"
+        WT_LABEL="${M}⎇ wt:${WT_NAME}${RST}"
+        same_ref "$BRANCH" "$WT_NAME" || WT_LABEL="${WT_LABEL} ${DIM}(${BRANCH})${RST}"
     elif [ -n "$BRANCH" ] && [ "$BRANCH" != "HEAD" ]; then
         WT_LABEL="${M}⎇ ${BRANCH}${RST}"
     else
@@ -75,6 +106,16 @@ else
     WT_LABEL="${DIM}(no git)${RST}"
 fi
 ```
+
+| `worktree.name` | branch | Renders |
+|-----------------|--------|---------|
+| `fix-login` | `worktree-fix-login` | `⎇ wt:fix-login` |
+| `fix-login` | `wt/fix_login` | `⎇ wt:fix-login` |
+| `fix-login` | `s385-real-branch` | `⎇ wt:fix-login (s385-real-branch)` |
+| *(absent)* | `docs/readme` | `⎇ docs/readme` |
+
+Deduplication alone is not sufficient — see [Row Width Budget](#row-width-budget)
+for the other half of this failure.
 
 ---
 
@@ -188,17 +229,37 @@ MODEL_OUT="${BLD}${MODEL_LABEL}${RST}"
 
 ## Effort Level
 
-Reads the effort level from `~/.claude/settings.json` (`effortLevel` key).
-This is the authoritative source — do NOT hardcode effort based on model name.
+Reads the effort level from the **payload** (`.effort.level`), not from
+`settings.json`.
 
-`/effort` sets more than low/medium/high — `xhigh`, `max` and `ultracode` are
-also valid. Any level missing from the `case` falls through to `$W` (white),
-which is indistinguishable from "no effort set" — exactly backwards for the
-most expensive modes. Keep this list in sync with `/effort`.
+**`settings.json` is the wrong source, and fails silently.** `effortLevel`
+there holds only your *persisted default*; `/effort` is a per-session override
+that is never written to disk. A session started at `medium` and switched to
+`xhigh` keeps rendering `[medium]` for its entire life — a plausible-looking
+label that is simply false, which is worse than showing nothing. Claude Code
+has shipped `.effort.level` in the payload since ~2.1; keep the `settings.json`
+read only as a fallback for older builds.
+
+`ultracode` never appears here: it is `xhigh` plus workflow orchestration, and
+the payload reports the underlying reasoning level, so it renders `[xhigh]`.
+There is no separate flag to distinguish it. Keep `ultracode` in the `case`
+anyway — the `settings.json` fallback path can still produce it.
+
+Any level missing from the `case` falls through to `$W` (white), which is
+indistinguishable from "no effort set" — exactly backwards for the most
+expensive modes. Keep the list in sync with `/effort`.
+
+**Parse:**
+```bash
+EFFORT_LEVEL=$(echo "$input" | jq -r '.effort.level // ""')
+```
 
 **Display:**
 ```bash
-EFFORT_LEVEL=$(jq -r '.effortLevel // ""' "${HOME}/.claude/settings.json" 2>/dev/null | tr -d '[:space:]')
+# Fallback for Claude Code builds predating .effort.level in the payload
+if [ -z "$EFFORT_LEVEL" ]; then
+    EFFORT_LEVEL=$(jq -r '.effortLevel // ""' "${HOME}/.claude/settings.json" 2>/dev/null | tr -d '[:space:]')
+fi
 
 RE_CLR="$W"
 case "$EFFORT_LEVEL" in
@@ -485,6 +546,120 @@ CC_VERSION=$(echo "$input" | jq -r '.version // ""')
 VER_LABEL=""
 [ -n "$CC_VERSION" ] && VER_LABEL="${DIM}v${CC_VERSION}${RST}"
 ```
+
+---
+
+## Row Width Budget
+
+**Claude Code clips a too-long row from the right and passes no terminal
+width.** Whatever you put last is what disappears — usually the model and the
+cost, the two fields nothing else on the row implies. An unbudgeted row does
+not degrade, it silently amputates.
+
+Budget instead: reserve the fixed tail first, then spend what is *left* on the
+variable-length names.
+
+`tput cols` is useless here — a statusline's stdout is always a pipe, so it
+reports a bogus 80. Read the real width off the controlling terminal and fall
+back to a conservative constant when there isn't one (desktop app, hooks, CI).
+
+```bash
+# Truncate to <max> columns. PLAIN text only — run before colours are added, or
+# escape bytes get counted as width and the sequence is sliced mid-escape.
+shorten() {
+    local s="$1" max="${2:-0}"
+    [ "$max" -lt 1 ] 2>/dev/null && return
+    [ "${#s}" -le "$max" ] && { printf '%s' "$s"; return; }
+    [ "$max" -eq 1 ] && { printf '…'; return; }
+    printf '%s…' "${s:0:$((max - 1))}"
+}
+
+STATUS_COLS="${CLAUDE_STATUSLINE_WIDTH:-}"
+if [ -z "$STATUS_COLS" ]; then
+    # Redirect the subshell as a GROUP: with no controlling terminal it is the
+    # SHELL that fails to open /dev/tty, and it prints that on its own stderr
+    # before `stty`'s 2>/dev/null ever applies.
+    read -r _ STATUS_COLS < <( (stty size </dev/tty) 2>/dev/null )
+fi
+case "$STATUS_COLS" in ''|*[!0-9]*) STATUS_COLS=0 ;; esac
+[ "$STATUS_COLS" -lt 40 ] && STATUS_COLS=96
+ROW1_BUDGET=$(( STATUS_COLS - 6 ))   # padding Claude Code draws around the row
+
+# Everything that is NOT a truncatable name. Count DISPLAY columns: an emoji
+# like 📁 is two columns wide but ${#} counts it as one, so add the difference.
+FIXED=$(( 3 + 9 + ${#DIRTY_PLAIN} + ${#MODEL_LABEL} + ${#COST_FMT} ))
+AVAIL=$(( ROW1_BUDGET - FIXED ))
+[ "$AVAIL" -lt 6 ] && AVAIL=6
+
+# Water-fill: shave a column off whichever name is longest until the row fits.
+# Shrinking the longest, rather than scaling everything proportionally, leaves
+# already-short names untouched.
+p=${#PROJ_NAME}; n=${#GIT_NAME}
+while [ $(( p + n )) -gt "$AVAIL" ]; do
+    if [ "$n" -ge "$p" ] && [ "$n" -gt 3 ]; then n=$(( n - 1 ))
+    elif [ "$p" -gt 3 ]; then p=$(( p - 1 ))
+    else break; fi
+done
+PROJ_NAME=$(shorten "$PROJ_NAME" "$p")
+GIT_NAME=$(shorten "$GIT_NAME" "$n")
+```
+
+Build each module's plain text and its coloured form separately — the budget
+must measure the plain one. A branch clipped below ~8 columns tells you nothing
+and still costs 3 columns of parentheses; drop it entirely and return the space.
+
+---
+
+## Parsing the Payload Efficiently
+
+**Use one `jq` call, not one per field.** Every module above shows its own
+`jq -r` line for clarity, but a script that keeps them all spawns `jq` a dozen
+times per render, re-parsing the same document each time. A statusline
+re-renders constantly, so this is the difference between a snappy and a laggy
+prompt. Measured on an M-series Mac: **596ms → 243ms** by collapsing the
+subprocess count.
+
+```bash
+# One jq. Values come back one per line into an array.
+_F=()
+while IFS= read -r _line; do _F+=("$_line"); done < <(jq -r '
+    def s: if . == null then "" else (tostring | gsub("[\n\r]"; " ")) end;
+    def n: if . == null then "" else (floor | tostring) end;
+    (.workspace.current_dir | s),
+    (.model.id | s),
+    ((.cost.total_cost_usd // 0) | s),
+    ((.context_window.used_percentage // 0) | n),
+    (.effort.level | s)
+' <<< "$input" 2>/dev/null)
+CWD="${_F[0]}"; MODEL_ID="${_F[1]}"; COST_RAW="${_F[2]}"
+CTX_USED="${_F[3]}"; EFFORT_LEVEL="${_F[4]}"
+```
+
+**Do not use `@tsv` for this.** TAB is IFS whitespace, so `IFS=$'\t' read`
+collapses runs of it — two adjacent empty fields (routine: `.worktree` is
+absent outside worktree sessions) would silently shift every later value into
+the wrong variable. The `gsub` above guarantees exactly one line per field.
+
+`git` is usually the *larger* cost — each spawn runs 60–80ms. Ask it once:
+
+```bash
+# Argument ORDER is load-bearing. rev-parse streams each answer as it walks the
+# list, so paths must come BEFORE --abbrev-ref: in a repo with no commits yet
+# HEAD is unresolvable and aborts the rest. --path-format applies only to path
+# outputs that follow it, and needs git 2.31+.
+_gi=$(git -C "$CWD" --no-optional-locks rev-parse \
+          --path-format=absolute --git-dir --git-common-dir \
+          --abbrev-ref HEAD 2>/dev/null)
+{ read -r GIT_DIR; read -r COMMON_DIR; read -r BRANCH; } <<< "$_gi"
+```
+
+Add `--no-optional-locks` to `git status` too: without it, `status` takes the
+index lock to write back a refreshed index, and a statusline re-rendering
+constantly will collide with real git commands in the same worktree.
+
+Prefer bash builtins over forks for the rest — `shopt -s nocasematch` with
+`[[ ]]` instead of `grep -qi`, `${x%/*}`/`${x##*/}` instead of
+`dirname`/`basename`, and `floor` inside `jq` instead of piping to `cut`.
 
 ---
 

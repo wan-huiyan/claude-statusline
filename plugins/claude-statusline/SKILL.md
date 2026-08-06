@@ -47,10 +47,10 @@ bash snippet. Pick the ones you want, arrange them into rows, done.
 |--------|--------------|----------------|
 | **Session Label** | Auto-derived conversation name: explicit name > latest commit > branch > project dir | `📝 fix auth token refresh` |
 | **Project Name** | Repo the session belongs to — correct inside worktrees | `📁 DoodleRun` |
-| **Git Branch** | Branch name, worktree indicator, detached state | `⎇ feature/new-api` or `⎇ wt:review (main)` |
+| **Git Branch** | Branch name, worktree indicator, detached state — branch suppressed when it merely repeats the worktree name | `⎇ feature/new-api` or `⎇ wt:review (main)` |
 | **Git Dirty** | Changed + untracked file counts | `● 3 changed +2 new` or `✓ 0 changed` |
 | **Model Info** | Model name, version, extended-context flag | `Opus 5` or `Opus 5 1M` |
-| **Effort Level** | Effort from `~/.claude/settings.json` `effortLevel` (low/medium/high/xhigh/max/ultracode) | `[medium]` (green/yellow/red/magenta) |
+| **Effort Level** | Session effort from the payload's `.effort.level` (low/medium/high/xhigh/max) | `[xhigh]` (green/yellow/red/magenta) |
 | **Cost** | Session cost in USD | `$0.4231` |
 | **Duration** | Total API wall-clock time | `12m34s` |
 | **Lines Changed** | Lines added/removed this session | `+142/-37 lines` |
@@ -61,9 +61,24 @@ bash snippet. Pick the ones you want, arrange them into rows, done.
 | **Memory Freshness** | Age of lessons.md + nearest project memory | `lessons:2h proj-mem:15m` |
 | **Agent/Vim/Worktree** | Active agent name, vim mode, worktree flag | `⚙ agent:review vim:NORMAL` |
 | **Version** | Claude Code version | `v1.2.3` |
+| **Row Width Budget** | Reserves the fixed tail so the model and cost are never clipped off the right edge | — |
 
 See `references/modules.md` for the complete copy-pasteable bash code for each module.
 See `references/fields.md` for every JSON field available in the stdin payload.
+
+### Three rules that are not optional
+
+Every one of these produced a real, shipped bug:
+
+1. **Budget the row width.** Claude Code clips from the right and passes no
+   terminal width, so an over-long row silently drops the model and the cost.
+   Never append fields and hope. See *Row Width Budget*.
+2. **Read effort from the payload**, never `settings.json` — that file holds
+   only the persisted default, so `/effort` overrides render a stale label
+   forever.
+3. **Never print the worktree name and its branch unconditionally.** Claude
+   Code names a worktree's branch `worktree-<name>`, so the naive version
+   prints the same string twice and eats half the row.
 
 ## Generating a Statusline
 
