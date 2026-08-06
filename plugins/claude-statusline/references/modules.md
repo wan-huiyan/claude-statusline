@@ -643,8 +643,8 @@ the wrong variable. The `gsub` above guarantees exactly one line per field.
 `git` is usually the *larger* cost — each spawn runs 60–80ms. Ask it once:
 
 ```bash
-# Argument ORDER is load-bearing. rev-parse streams each answer as it walks the
-# list, so paths must come BEFORE --abbrev-ref: in a repo with no commits yet
+# The ORDER of the arguments matters. rev-parse streams each answer as it walks
+# the list, so paths must come BEFORE --abbrev-ref: in a repo with no commits yet
 # HEAD is unresolvable and aborts the rest. --path-format applies only to path
 # outputs that follow it, and needs git 2.31+.
 _gi=$(git -C "$CWD" --no-optional-locks rev-parse \

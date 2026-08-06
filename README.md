@@ -124,6 +124,7 @@ The skill teaches Claude how to:
 
 ## Version History
 
+- **v1.3.1** (2026-08-06) — Wording only: replace an internal shorthand in the payload-parsing module's comments with a plain sentence. No behaviour or guidance change.
 - **v1.3.0** (2026-08-06) — Three shipped-bug fixes, all found on a live statusline:
   - **Worktree name no longer printed twice.** `claude --worktree foo` names its branch `worktree-foo`, so `wt:foo (worktree-foo)` burned 55+ columns on one fact and pushed the model and cost off the clipped right edge. The branch now shows only when it differs from the worktree name.
   - **New Row Width Budget module.** Claude Code clips from the right and passes no terminal width, so any over-long row silently amputated the model and cost. The fixed tail is now reserved first and the variable-length names water-filled into what remains.
