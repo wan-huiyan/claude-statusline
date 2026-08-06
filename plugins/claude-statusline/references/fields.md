@@ -8,7 +8,22 @@ via stdin. All fields use `jq` dot notation.
 | Field | Type | Example | Notes |
 |-------|------|---------|-------|
 | `model.id` | string | `"claude-opus-4-6"` | Full model identifier |
-| `model.display_name` | string | `"Opus"` | Human-readable name |
+| `model.display_name` | string | `"Opus 5 (1M context)"` | Human-readable name |
+
+## Effort & Thinking
+
+| Field | Type | Example | Notes |
+|-------|------|---------|-------|
+| `effort.level` | string | `"xhigh"` | **Session** effort — reflects `/effort` |
+| `thinking.enabled` | boolean | `true` | Extended thinking on for this session |
+| `fast_mode` | boolean | `false` | Fast mode (`/fast`) |
+
+`effort.level` is the authoritative source, **not** `settings.json`'s
+`effortLevel` — that key only holds the persisted default, so a session where
+`/effort` changed the level renders a stale value forever. Values match
+`/effort`: `low`, `medium`, `high`, `xhigh`, `max`. Note `ultracode` does not
+appear: it maps to `xhigh` plus workflow orchestration, and only the underlying
+reasoning level is reported.
 
 ## Workspace
 
@@ -116,5 +131,24 @@ These fields are only present in specific conditions:
 - `agent` — only when `--agent` flag or agent settings configured
 - `worktree.*` — only during `--worktree` sessions
 - `rate_limits` — only for Claude.ai Pro/Max, after first API response
+- `effort` / `thinking` / `fast_mode` — Claude Code ~2.1+; absent on older builds
 
 Always use `// ""` or `// 0` defaults in jq to handle absent fields gracefully.
+
+## Verifying this reference
+
+This table is a snapshot, and Claude Code adds fields without announcement —
+`effort`, `fast_mode`, `thinking` and `prompt_id` all shipped while this file
+still claimed they did not exist. Dump the payload rather than trusting the
+docs (including these):
+
+```bash
+# Add as the first line after `input=$(cat)`, trigger one render, then remove
+printf '%s' "$input" > /tmp/statusline-payload.json
+```
+
+```bash
+jq -r 'keys[]' /tmp/statusline-payload.json     # top-level keys actually sent
+```
+
+Last verified against Claude Code **2.1.223**.

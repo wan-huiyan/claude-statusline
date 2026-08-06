@@ -98,6 +98,8 @@ The skill teaches Claude how to:
 - **Smart session label** — fallback chain (explicit name > commit message > branch > project dir) ensures something meaningful always shows
 - **Color-coded thresholds** — green/yellow/red at consistent breakpoints across all modules for at-a-glance scanning
 - **`grep -c` warning** — the skill explicitly warns against `grep -c ... || echo 0`, a pattern that injects newlines into variables and silently breaks line rendering
+- **Width is budgeted, not hoped for** — Claude Code clips the row from the right, so the fields that fall off are the ones you appended last. The fixed tail (model, effort, cost) is reserved first and the variable-length names are truncated into what remains
+- **The payload is the source of truth** — never read session state from `settings.json`, which holds persisted defaults rather than what this session is actually doing. Verify against a dumped payload, not the docs
 
 ## Limitations
 
@@ -122,7 +124,13 @@ The skill teaches Claude how to:
 
 ## Version History
 
-- **v1.1.0** (2026-04-10) — Fix effort level: read from `settings.json` `effortLevel` instead of hardcoding by model name
+- **v1.3.0** (2026-08-06) — Three shipped-bug fixes, all found on a live statusline:
+  - **Worktree name no longer printed twice.** `claude --worktree foo` names its branch `worktree-foo`, so `wt:foo (worktree-foo)` burned 55+ columns on one fact and pushed the model and cost off the clipped right edge. The branch now shows only when it differs from the worktree name.
+  - **New Row Width Budget module.** Claude Code clips from the right and passes no terminal width, so any over-long row silently amputated the model and cost. The fixed tail is now reserved first and the variable-length names water-filled into what remains.
+  - **Effort level read from the payload (`.effort.level`), not `settings.json`.** That key holds only the persisted default, so a session using `/effort` rendered a stale label for its entire life.
+  - Also: `effort`, `thinking`, `fast_mode` and `prompt_id` documented in the field reference (verified against Claude Code 2.1.223); new *Parsing the Payload Efficiently* module (one `jq` call and one `git rev-parse` instead of a dozen — measured 596ms → 243ms per render); repo structure validation + release-on-version-bump automation.
+- **v1.2.0** (2026-08-05) — Fix model version parsing for the Claude 5 family (a bare major like the `5` in `claude-opus-5` was dropped entirely); add Project Name module using `--git-common-dir` so worktrees show the repo, not the worktree; harden the banner wrapper
+- **v1.1.0** (2026-04-10) — Fix effort level: read from `settings.json` `effortLevel` instead of hardcoding by model name *(superseded in v1.3.0 — the payload is the correct source)*
 - **v1.0.0** (2026-04-09) — Initial release: 14 modules, session banner, `grep -c` pitfall fix, complete JSON field reference
 
 ## License
