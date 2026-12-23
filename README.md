@@ -1,5 +1,10 @@
 # claude-statusline
 
+> [!NOTE]
+> **Retired. Use the built-in [`/statusline` command](https://code.claude.com/docs/en/statusline#use-the-%2Fstatusline-command):** type `/statusline show model name and context percentage with a progress bar` and Claude Code writes the script and the setting for you. For a ready-made configurable one, see [ccstatusline](https://github.com/sirmalloc/ccstatusline): `npx -y ccstatusline@latest`.
+>
+> **Correction:** this repo used to say that Claude Code passes no terminal width to the script. It does: the width is in the `COLUMNS` environment variable and the height in `LINES` ([docs](https://code.claude.com/docs/en/statusline#size-output-to-the-terminal)). Leave at least four columns free.
+
 Build and customize the Claude Code status line (bottom info bar) and session name banner.
 
 [![license](https://img.shields.io/github/license/wan-huiyan/claude-statusline)](LICENSE)
@@ -27,9 +32,10 @@ claude plugin marketplace add wan-huiyan/claude-statusline
 claude plugin install claude-statusline@wan-huiyan-claude-statusline
 ```
 
-**Claude Code (git clone):**
+**Claude Code (copy install):**
 ```bash
-git clone https://github.com/wan-huiyan/claude-statusline.git ~/.claude/skills/claude-statusline
+git clone --depth 1 https://github.com/wan-huiyan/claude-statusline.git /tmp/claude-statusline
+mkdir -p ~/.claude/skills && cp -R /tmp/claude-statusline/plugins/claude-statusline ~/.claude/skills/claude-statusline
 ```
 
 **Cursor** (2.4+):
@@ -98,7 +104,7 @@ The skill teaches Claude how to:
 - **Smart session label** — fallback chain (explicit name > commit message > branch > project dir) ensures something meaningful always shows
 - **Color-coded thresholds** — green/yellow/red at consistent breakpoints across all modules for at-a-glance scanning
 - **`grep -c` warning** — the skill explicitly warns against `grep -c ... || echo 0`, a pattern that injects newlines into variables and silently breaks line rendering
-- **Width is budgeted, not hoped for** — Claude Code clips the row from the right, so the fields that fall off are the ones you appended last. The fixed tail (model, effort, cost) is reserved first and the variable-length names are truncated into what remains
+- **Width is budgeted, not hoped for** — Claude Code cuts off a row that is too long and puts the width in `COLUMNS`. The fields that fall off are the ones you appended last. The fixed tail (model, effort, cost) is reserved first and the variable-length names are truncated into what remains
 - **The payload is the source of truth** — never read session state from `settings.json`, which holds persisted defaults rather than what this session is actually doing. Verify against a dumped payload, not the docs
 
 ## Limitations
@@ -124,10 +130,11 @@ The skill teaches Claude how to:
 
 ## Version History
 
+- **v1.3.2** (2026-12-23) — Retired in favour of `/statusline`. Corrected the width rule: Claude Code passes the terminal width in `COLUMNS`, and the Row Width Budget snippet now reads it. Fixed the copy-install line.
 - **v1.3.1** (2026-08-06) — Wording only: replace an internal shorthand in the payload-parsing module's comments with a plain sentence. No behaviour or guidance change.
 - **v1.3.0** (2026-08-06) — Three shipped-bug fixes, all found on a live statusline:
   - **Worktree name no longer printed twice.** `claude --worktree foo` names its branch `worktree-foo`, so `wt:foo (worktree-foo)` burned 55+ columns on one fact and pushed the model and cost off the clipped right edge. The branch now shows only when it differs from the worktree name.
-  - **New Row Width Budget module.** Claude Code clips from the right and passes no terminal width, so any over-long row silently amputated the model and cost. The fixed tail is now reserved first and the variable-length names water-filled into what remains.
+  - **New Row Width Budget module.** Claude Code clips from the right, so any over-long row silently lost the model and cost. *(This entry also said no terminal width is passed. That was wrong; see v1.3.2.)* The fixed tail is now reserved first and the variable-length names water-filled into what remains.
   - **Effort level read from the payload (`.effort.level`), not `settings.json`.** That key holds only the persisted default, so a session using `/effort` rendered a stale label for its entire life.
   - Also: `effort`, `thinking`, `fast_mode` and `prompt_id` documented in the field reference (verified against Claude Code 2.1.223); new *Parsing the Payload Efficiently* module (one `jq` call and one `git rev-parse` instead of a dozen — measured 596ms → 243ms per render); repo structure validation + release-on-version-bump automation.
 - **v1.2.0** (2026-08-05) — Fix model version parsing for the Claude 5 family (a bare major like the `5` in `claude-opus-5` was dropped entirely); add Project Name module using `--git-common-dir` so worktrees show the repo, not the worktree; harden the banner wrapper
