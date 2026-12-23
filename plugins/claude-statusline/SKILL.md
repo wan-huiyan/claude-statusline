@@ -70,9 +70,11 @@ See `references/fields.md` for every JSON field available in the stdin payload.
 
 Every one of these produced a real, shipped bug:
 
-1. **Budget the row width.** Claude Code clips from the right and passes no
-   terminal width, so an over-long row silently drops the model and the cost.
-   Never append fields and hope. See *Row Width Budget*.
+1. **Budget the row width.** Claude Code passes the terminal width in the
+   `COLUMNS` environment variable and cuts off a row that is too long, so an
+   over-long row silently drops the model and the cost. Read `COLUMNS`, leave at
+   least four columns free, and never append fields and hope. See
+   *Row Width Budget*.
 2. **Read effort from the payload**, never `settings.json` — that file holds
    only the persisted default, so `/effort` overrides render a stale label
    forever.

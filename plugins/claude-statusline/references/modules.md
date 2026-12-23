@@ -551,17 +551,20 @@ VER_LABEL=""
 
 ## Row Width Budget
 
-**Claude Code clips a too-long row from the right and passes no terminal
-width.** Whatever you put last is what disappears — usually the model and the
+**Claude Code cuts off a too-long row.** Whatever you put last is what
+disappears — usually the model and the
 cost, the two fields nothing else on the row implies. An unbudgeted row does
 not degrade, it silently amputates.
 
 Budget instead: reserve the fixed tail first, then spend what is *left* on the
 variable-length names.
 
-`tput cols` is useless here — a statusline's stdout is always a pipe, so it
-reports a bogus 80. Read the real width off the controlling terminal and fall
-back to a conservative constant when there isn't one (desktop app, hooks, CI).
+Claude Code puts the terminal width in the `COLUMNS` environment variable and
+updates it each time it runs your script
+([docs](https://code.claude.com/docs/en/statusline#size-output-to-the-terminal)).
+Read that. `tput cols` and `stty size` can fail here, because the script is not
+connected to the terminal. Keep them out, or only as a last resort, and fall
+back to a conservative constant when there is no width at all (hooks, CI).
 
 ```bash
 # Truncate to <max> columns. PLAIN text only — run before colours are added, or
@@ -574,7 +577,7 @@ shorten() {
     printf '%s…' "${s:0:$((max - 1))}"
 }
 
-STATUS_COLS="${CLAUDE_STATUSLINE_WIDTH:-}"
+STATUS_COLS="${CLAUDE_STATUSLINE_WIDTH:-${COLUMNS:-}}"
 if [ -z "$STATUS_COLS" ]; then
     # Redirect the subshell as a GROUP: with no controlling terminal it is the
     # SHELL that fails to open /dev/tty, and it prints that on its own stderr
